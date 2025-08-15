@@ -1,0 +1,147 @@
+# Import necessary libraries
+import serial          # For communication with Arduino over USB serial
+import time             # For delays and timing
+import smtplib          # For sending emails
+from email.message import EmailMessage    # For formatting the email
+import RPi.GPIO as GPIO                   # For using GPIO pins on the Raspberry Pi
+import Adafruit_DHT                       # For reading from the DHT11 sensor
+import requests                           # For sending data to ThingSpeak via HTTP
+from RPLCD.i2c import CharLCD             # For using an I2C-based LCD display
+
+
+# --- LCD and Buzzer Setup ---
+lcd = CharLCD('PCF8574', 0x27)        # Initialize LCD with I2C address 0x27 using PCF8574 chip
+buzzer_pin = 18                       # Define the GPIO pin where the buzzer is connected
+GPIO.setmode(GPIO.BCM)                # Use Broadcom pin numbering
+GPIO.setup(buzzer_pin, GPIO.OUT)      # Set buzzer pin as output
+
+
+# --- Serial Communication Setup with Arduino ---
+ser = serial.Serial('/dev/ttyACM0', 9600, timeout=1)        # Open serial port at 9600 baud
+ser.flush()                                                 # Clear input buffer to prepare for reading
+
+
+# --- DHT11 Sensor Setup ---
+DHT_SENSOR = Adafruit_DHT.DHT11                # Define the sensor type
+DHT_PIN = 17                                   # Set GPIO 17 as the pin connected to the DHT11 sensor
+
+
+# --- Email Configuration Function ---
+def send_email():
+msg = EmailMessage()                                                  # Create email message object
+msg.set_content("Gas Alert! High levels detected by MQ-135.")         # Email body
+msg["Subject"] = "GAS ALERT"                                          # Email subject
+msg["From"] = "your_email@gmail.com"                                  # Sender email
+msg["To"] = "recipient_email@gmail.com"                               # Receiver email
+
+try:
+server = smtplib.SMTP_SSL('smtp.gmail.com', 465)            # Connect to Gmail SMTP server using SSL
+server.login("your_email@gmail.com", "your_app_password")   # Login using sender's email and app-specific password
+server.send_message(msg)                                    # Send the email
+server.quit()                                               # Close the connection
+print("Email sent.")                                        # Print success message
+
+except Exception as e:
+print("Email error:", e)                                    # Print error message if any
+
+
+# --- ThingSpeak API Configuration ---
+THINGSPEAK_API_KEY = 'YOUR_THINGSPEAK_API_KEY'          # Replace with your ThingSpeak API key
+THINGSPEAK_URL = 'https://api.thingspeak.com/update'    # ThingSpeak API endpoint
+
+# Function to send temperature and humidity data to ThingSpeak
+def send_to_thingspeak(temperature, humidity):
+payload = {
+'api_key': THINGSPEAK_API_KEY,
+'field1': temperature,
+'field2': humidity
+}
+
+try:
+# Send data to ThingSpeak via HTTP GET request
+response = requests.get(THINGSPEAK_URL, params=payload)
+print("ThingSpeak Response:", response.status_code)         # Print HTTP status
+except Exception as e:
+print("Error sending to ThingSpeak:", e)                    # Print any errors
+
+
+# --- Threshold Setup ---
+threshold = 300                  # Gas level threshold to trigger alert (tune based on environment)
+
+
+# --- Main Loop ---
+try:
+while True:
+# --- Read Gas Value from Arduino via Serial ---
+if ser.in_waiting > 0:                                     # Check if data is available
+line = ser.readline().decode('utf-8').strip()              # Read and decode line
+if line.isdigit():                                         # Ensure the line is numeric
+gas_value = int(line)                                      # Convert to integer
+print("Gas Value:", gas_value)                             # Print gas value
+
+# --- Gas Level Above Threshold ---
+if gas_value > threshold:
+lcd.clear()                                                # Clear LCD display
+lcd.write_string("GAS DETECTED!")                          # Show alert on LCD
+GPIO.output(buzzer_pin, GPIO.HIGH)                         # Turn ON buzzer
+send_email()                                               # Send alert email
+time.sleep(5)                                              # Wait for 5 seconds
+GPIO.output(buzzer_pin, GPIO.LOW)                          # Turn OFF buzzer
+
+# --- Gas Level Normal ---
+else:
+lcd.clear()
+lcd.write_string("Status: Normal")                         # Display status on LCD
+
+  # --- Read Temperature and Humidity from DHT11 ---
+humidity, temperature = Adafruit_DHT.read(DHT_SENSOR, DHT_PIN)
+
+# --- If valid reading ---
+if humidity is not None and temperature is not None:
+print(f"Temp: {temperature:.1f}C Humidity: {humidity:.1f}%")         # Print to console
+
+# Display temperature on LCD
+lcd.clear()
+lcd.write_string(f"Temp: {temperature:.1f}C")
+time.sleep(1) # Wait 1 second
+
+# Display humidity on LCD
+lcd.clear()
+lcd.write_string(f"Hum: {humidity:.1f}%")
+
+# Send data to ThingSpeak
+send_to_thingspeak(temperature, humidity)
+
+# --- If failed reading from DHT11 ---
+else:
+print("Failed to retrieve data from DHT sensor")
+
+# Wait before next reading
+time.sleep(10)
+
+# --- Graceful Exit on Ctrl+C ---
+except KeyboardInterrupt:
+print("Program terminated by user.")
+
+# --- Cleanup Resources ---
+finally:
+lcd.clear() # Clear LCD display
+GPIO.cleanup() # Reset GPIO settings
+ser.close() # Close serial connection
+
+Terminal commands :
+
+sudo apt install python3-pip python3-dev
+sudo pip3 install --upgrade setuptools
+sudo pip3 install Adafruit_DHT #used for install DHT libraries
+
+sudo apt install python3-rpi.gpio #used to control gpio pins
+sudo pip3 install pyserial # used for the serial communications
+sudo pip3 install requests # used to send the libraries to thinkspeak
+sudo pip3 install RPLCD # install lcd libraries
+
+Interfacing I2C :
+sudo raspi-config
+Interfacing Options > I2C > Enable
+sudo apt install i2c-tools
+sudo i2cdetect -y 1
